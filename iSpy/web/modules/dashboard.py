@@ -49,6 +49,20 @@ def _generic_camera_name(name: str) -> bool:
         for token in _GENERIC_CAMERA_TOKENS
     )
 
+def read_temperature_c() -> float | None:
+    """CPU/SoC temperature, or None when the platform does not expose one."""
+    try:
+        temps = psutil.sensors_temperatures()
+        if not temps:
+            return None
+        for name in ("coretemp", "cpu_thermal", "soc_thermal", "k10temp"):
+            if temps.get(name):
+                return round(temps[name][0].current, 1)
+        first = next(iter(temps.values()), None)
+        return round(first[0].current, 1) if first else None
+    except Exception:
+        return None
+
 _HARDWARE_WITH_LOAD_READER = ("npu", "gpu")
 
 _NPU_PERCENT_MAX = 100
@@ -317,22 +331,7 @@ class DashboardModule(WebModule):
             mem_used = mem_total = None
             mem = None
 
-        temp = None
-        try:
-            temps = psutil.sensors_temperatures()
-            if temps:
-                for name in ("coretemp", "cpu_thermal", "soc_thermal", "k10temp"):
-                    if name in temps and temps[name]:
-                        temp = round(temps[name][0].current, 1)
-                        break
-                if temp is None:
-                    first = next(iter(temps.values()), None)
-                    if first:
-                        temp = round(first[0].current, 1)
-        except Exception:
-            pass
-
-        display_temp = temp
+        display_temp = read_temperature_c()
         display_warning = config.get("temperature_warning", 80)
 
         if temperature_unit == "fahrenheit":

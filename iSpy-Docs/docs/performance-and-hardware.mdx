@@ -29,7 +29,7 @@ The two timings worth watching are `loop_s` and `vision_s`.
 - `loop_s` is the time for one complete iteration: pipelines, trackers, utilities, and the web update. Its inverse is the real loop rate, which is why the dashboard shows `1 / loop_s` as fps.
 - `vision_s` is only the neural-network inference time reported by the camera pipeline. Pipelines that do not run a model report `0`.
 
-The metrics page keeps a timeline of both, and its stage breakdown (`vision`, trackers, utilities, web) shows where the rest of `loop_s` goes, so you can see whether a change helped instead of guessing from a single reading.
+The metrics page keeps a timeline of both, and its stage breakdown (`vision`, trackers, utilities, web) shows where the rest of `loop_s` goes, so you can see whether a change helped instead of guessing from a single reading. Its **System** section graphs CPU, memory, and temperature (when the device reports one) about once a second, or every few seconds at lower performance levels. Use it to spot a device that slows down as it heats up.
 
 If `loop_s` is much larger than `vision_s`, the model is not the only cost: capture on a slow camera, the recorder flushing to a slow SD card, trackers, utilities, or the web update may be the bottleneck. If the two are close, the model is your bottleneck and the recipes below apply.
 

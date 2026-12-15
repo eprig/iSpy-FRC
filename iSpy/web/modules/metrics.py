@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import threading
 import time
 from datetime import datetime
 from collections import deque
@@ -7,6 +9,14 @@ from pathlib import Path
 from flask import jsonify, render_template
 from iSpy.core import performance
 from iSpy.web.Backend.WebModule import WebModule
+from iSpy.web.modules.dashboard import read_temperature_c
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+logger = logging.getLogger(__name__)
 
 class MetricsModule(WebModule):
     plugin_name = "metrics"
@@ -22,6 +32,12 @@ class MetricsModule(WebModule):
         "utilities": ("Utilities", "#8a8a8a"),
         "web": ("Web", "#ff9f6d"),
     }
+    SYSTEM_SERIES = {
+        "cpu_percent": ("CPU", "%"),
+        "memory_percent": ("Memory", "%"),
+        "temperature": ("Temperature", "°C"),
+    }
+    SYSTEM_SAMPLE_S = 1.0
     MAX_POINTS = 600  # ring buffer, keeps memory bounded on long runs
     MAX_SAVED_FILES = 20
 
@@ -33,6 +49,11 @@ class MetricsModule(WebModule):
         self._code_timeline = {
             k: deque(maxlen=self.MAX_POINTS) for k in self._code_parts
         }
+        self._system_timeline = {
+            k: deque(maxlen=self.MAX_POINTS) for k in self.SYSTEM_SERIES
+        }
+        self._system_stop = threading.Event()
+        self._system_thread = None
         self._start = time.perf_counter()
         self._last_sample = 0.0
 
@@ -76,6 +97,55 @@ class MetricsModule(WebModule):
             if val is not None:
                 self._code_timeline[key].append((t, val * 1000.0))
 
+    def start(self):
+        if psutil is None or self._system_thread is not None:
+            return
+        if not performance.get_profile().metrics_enabled:
+            return
+        self._system_stop.clear()
+        self._system_thread = threading.Thread(
+            target=self._system_loop, name="system-metrics", daemon=True
+        )
+        self._system_thread.start()
+
+    def _system_loop(self):
+        # Reading sensors can take tens of milliseconds, so it runs here and not
+        # in update(), which is part of the vision loop.
+        interval = max(
+            self.SYSTEM_SAMPLE_S, performance.get_profile().system_metrics_cache_s
+        )
+        # cpu_percent() reports use since this thread's previous call.
+        psutil.cpu_percent(interval=None)
+        while not self._system_stop.wait(interval):
+            try:
+                self._sample_system()
+            except Exception:
+                logger.debug("Could not read system metrics", exc_info=True)
+
+    def _sample_system(self):
+        t = time.perf_counter() - self._start
+        readings = {
+            "cpu_percent": psutil.cpu_percent(interval=None),
+            "memory_percent": psutil.virtual_memory().percent,
+            "temperature": read_temperature_c(),
+        }
+        for key, val in readings.items():
+            if val is not None:
+                self._system_timeline[key].append((t, val))
+
+    def _system_data(self) -> dict:
+        config = self.context.get("config") or {}
+        fahrenheit = config.get("temperature_unit", "celsius") == "fahrenheit"
+        out = {}
+        for key, (label, unit) in self.SYSTEM_SERIES.items():
+            pts = list(self._system_timeline[key])
+            y = [p[1] for p in pts]
+            if key == "temperature" and fahrenheit:
+                unit = "°F"
+                y = [round(v * 9 / 5 + 32, 1) for v in y]
+            out[key] = {"label": label, "unit": unit, "x": [p[0] for p in pts], "y": y}
+        return out
+
     def _api_metrics(self):
         out = {}
         for key, (label, unit, scale) in self.SERIES.items():
@@ -92,6 +162,7 @@ class MetricsModule(WebModule):
             "x": [p[0] for p in self._fps_timeline],
             "y": [p[1] for p in self._fps_timeline],
         }
+        out.update(self._system_data())
         out["code_parts"] = {
             "label": "Loop breakdown",
             "unit": "ms",
@@ -109,6 +180,10 @@ class MetricsModule(WebModule):
         return jsonify(out)
 
     def stop(self):
+        self._system_stop.set()
+        if self._system_thread is not None:
+            self._system_thread.join(timeout=1)
+            self._system_thread = None
         self._save_to_disk()
 
     def _save(self):
@@ -161,4 +236,5 @@ class MetricsModule(WebModule):
             "x": [p[0] for p in self._fps_timeline],
             "y": [p[1] for p in self._fps_timeline],
         }
+        data.update(self._system_data())
         return data

@@ -410,8 +410,12 @@ class TestSidebarDarkModeSwitch(unittest.TestCase):
         self.assertIn('id="theme-toggle"', self.BASE)
         self.assertIn('role="switch"', self.BASE)
         self.assertIn(">Dark mode<", self.BASE)
-        # margin-top: auto is what pins it to the bottom of the sidebar.
-        self.assertIn("padding: 8px 10px; margin-top: auto;", self.CSS)
+        # Restart sits directly above it, and its margin-top: auto is what pins
+        # both to the bottom of the sidebar.
+        restart = self.BASE.index('<div class="sidebar-bottom">')
+        self.assertGreater(restart, self.BASE.index(">Support (Pre-Alpha)</a"))
+        self.assertLess(restart, toggle)
+        self.assertIn(".sidebar-bottom { margin-top: auto; }", self.CSS)
 
     def test_switch_uses_shared_theme_api(self):
         self.assertIn('window.ispyTheme.set(toggle.checked ? "dark" : "light")', self.BASE)
